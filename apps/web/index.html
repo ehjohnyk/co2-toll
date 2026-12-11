@@ -1,23 +1,56 @@
-<!doctype html><html><head>
-<meta charset="utf-8"/><title>CO₂ Toll</title>
-</head><body>
-<h1>CO₂ Toll Calculator – MVP</h1>
-<form id=f>
-  <input id=vin placeholder="VIN" required>
-  <input id=route placeholder="Bratislava – Linz" required>
-  <button>Calculate</button>
-</form>
-<pre id=out></pre>
-<script>
-f.onsubmit = async e=>{
- e.preventDefault();
- const res = await fetch('/api/calc',{
-  method:'POST',
-  headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({vin:vin.value,route:route.value})
- });
- const data = await res.json();
- out.textContent = `SK ${data.kmSK.toFixed(1)} km\nAT ${data.kmAT.toFixed(1)} km\nDE ${data.kmDE.toFixed(1)} km\nPrice €${data.price.toFixed(2)}`;
-};
-</script>
-</body></html>
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <title>CO₂ Toll · offline demo</title>
+</head>
+<body>
+  <h1>CO₂ Toll · offline demo</h1>
+  <p>Vzdialenosť po spojniciach bodov, nie dĺžka po ceste, výpočet mýta ani cenová ponuka.</p>
+  <form id="form">
+    <label for="waypoints">Body trasy ako JSON: [zemepisná dĺžka, zemepisná šírka]</label>
+    <textarea id="waypoints" required placeholder="[[17.1077,48.1486],[16.3738,48.2082]]"></textarea>
+    <button>Vypočítať</button>
+  </form>
+  <pre id="result" aria-live="polite"></pre>
+  <script>
+    const form = document.getElementById('form');
+    const result = document.getElementById('result');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      result.textContent = '';
+      let waypoints;
+      try {
+        waypoints = JSON.parse(document.getElementById('waypoints').value);
+      } catch {
+        result.textContent = 'Zadaj platný JSON s bodmi trasy.';
+        return;
+      }
+      try {
+        const response = await fetch('/api/calc', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ waypoints }),
+        });
+        if (!response.ok) {
+          result.textContent = response.status === 400
+            ? 'Zadaj 2 až 64 platných dvojíc súradníc.'
+            : 'Výpočet nie je dostupný.';
+          return;
+        }
+        const data = await response.json();
+        if (data.isDemoEstimate !== true ||
+            data.distanceKind !== 'great-circle-waypoint-sum' ||
+            !Number.isFinite(data.distanceKm) || data.distanceKm < 0 ||
+            !Number.isSafeInteger(data.waypointCount) || data.waypointCount < 2) {
+          throw new Error('Invalid response');
+        }
+        result.textContent = data.distanceKm.toFixed(3) + ' km po spojniciach bodov (' +
+          data.waypointCount + ' bodov). Nie je to mýto ani cena.';
+      } catch {
+        result.textContent = 'Výpočet nie je dostupný.';
+      }
+    });
+  </script>
+</body>
+</html>
