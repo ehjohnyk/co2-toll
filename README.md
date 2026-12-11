@@ -1,13 +1,17 @@
-# CO₂ Toll – minimálna kostra
-Spúšťame:  
+# CO₂ Toll · offline demo
+
+Vyžaduje Node.js 22 alebo novší, bez inštalácie závislostí.
 
 ```bash
-npm install
+node --test tests/*.test.mjs
 node services/api-gw/index.js
-npx serve -s apps/web -l 5000
 ```
 
-Výpočet funguje tak, že služba zavolá OSRM a zistí dĺžky úsekov
-pre Slovensko, Rakúsko a Nemecko. Tieto vzdialenosti sa premenia na
-kilometre a vynásobia sadzbou 0.05 €/km, čím vznikne výsledná cena,
-ktorá sa vracia ako súčasť odpovede.
+Otvor http://127.0.0.1:3000. Formulár aj POST `/api/calc` sú na tom istom
+lokálnom serveri. Vstup je JSON s 2 až 64 bodmi vo formáte
+`[zemepisná dĺžka, zemepisná šírka]`. Poradie bodov sa zachová.
+
+Výsledok je iba súčet veľkých kružníc medzi bodmi. Nevyhľadáva cestnú
+trasu, neurčuje vzdialenosť podľa krajiny, nepočíta mýto a nevolá externý
+router ani databázu. Neodosielaj VIN ani produkčné dáta. Server zostáva
+dostupný iba na loopback; **produkčná aktivácia nie je schválená**.
