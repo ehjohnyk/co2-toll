@@ -1,4 +1,11 @@
 {
-  "name": "co2-toll", "type":"module",
-  "dependencies": { "fastify":"^4","node-fetch":"^3","pg":"^8" }
+  "name": "co2-toll",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node services/api-gw/index.js",
+    "test": "node --test tests/*.test.mjs"
+  }
 }
