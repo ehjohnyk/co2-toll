@@ -1,50 +1,123 @@
-import Fastify from 'fastify';
-import fetch from 'node-fetch';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 
-const app = Fastify();
+const HOST = '127.0.0.1';
+const MAX_BODY_BYTES = 8_192;
+const MAX_WAYPOINTS = 64;
+const EARTH_RADIUS_KM = 6371.0088;
+const WEB = new URL('../../apps/web/index.html', import.meta.url);
 
-app.post('/calc', async (req, reply) => {
-  const { vin, route } = req.body ?? {};
-  if (typeof vin !== 'string' || !vin.trim() || typeof route !== 'string' || !route.trim()) {
-    return reply.code(400).send({ error: 'INVALID_INPUT' });
+class RequestError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
   }
+}
 
-  try {
-    // PROTOTYPE ONLY: fixed waypoints, not a user-selected route or country split.
-    // Do not use this response for actual toll billing.
-    const coords = [
-      [17.107747, 48.1485965],
-      [16.373819, 48.208174],
-      [13.431946, 48.566697],
-      [11.582, 48.1351],
-    ];
-    const coordStr = coords.map((c) => c.join(',')).join(';');
-    const res = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=false`,
-      { signal: AbortSignal.timeout(10000) },
-    );
-    if (!res.ok) throw new Error('Routing provider rejected request');
-    const data = await res.json();
-    const legs = data?.routes?.[0]?.legs;
-    if (!Array.isArray(legs) || legs.length !== 3 ||
-        legs.some((leg) => !Number.isFinite(leg?.distance) || leg.distance < 0)) {
-      throw new Error('Invalid routing provider response');
-    }
-    const [legSK, legAT, legDE] = legs;
-    const kmSK = legSK.distance / 1000;
-    const kmAT = legAT.distance / 1000;
-    const kmDE = legDE.distance / 1000;
-    const rate = 0.05; // UNVERIFIED DEMO RATE, not an official tariff.
-    const price = (kmSK + kmAT + kmDE) * rate;
-    return reply.type('application/json').send({
-      vin, kmSK, kmAT, kmDE, price,
-      isDemoEstimate: true,
-      warning: 'Fixed demonstration corridor and unverified flat rate; not a toll quote.',
+function validPoint(point) {
+  return Array.isArray(point) &&
+    point.length === 2 &&
+    point.every((x) => typeof x === 'number' && Number.isFinite(x)) &&
+    Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
+}
+
+function distance(a, b) {
+  const rad = (degrees) => degrees * Math.PI / 180;
+  const deltaLat = rad(b[1] - a[1]);
+  const deltaLon = rad(b[0] - a[0]);
+  const h = Math.sin(deltaLat / 2) ** 2 +
+    Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(deltaLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(Math.max(0, Math.min(1, h))));
+}
+
+export function estimate(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== 1 || !Object.hasOwn(body, 'waypoints') ||
+      !Array.isArray(body.waypoints) || body.waypoints.length < 2 ||
+      body.waypoints.length > MAX_WAYPOINTS || !body.waypoints.every(validPoint)) {
+    throw new RequestError(400, 'INVALID_WAYPOINTS');
+  }
+  const route = body.waypoints;
+  const km = route.slice(1).reduce((total, point, index) => total + distance(route[index], point), 0);
+  return {
+    distanceKm: Math.round(km * 1000) / 1000,
+    distanceKind: 'great-circle-waypoint-sum',
+    waypointCount: route.length,
+    isDemoEstimate: true,
+    warning: 'Geodesic waypoint estimate only; not road distance, toll, tariff, or a billing quote.',
+  };
+}
+
+function readJson(req) {
+  if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    throw new RequestError(415, 'JSON_REQUIRED');
+  }
+  const length = req.headers['content-length'];
+  if (length !== undefined && Number(length) > MAX_BODY_BYTES) {
+    throw new RequestError(413, 'REQUEST_TOO_LARGE');
+  }
+  return new Promise((resolve, reject) => {
+    let count = 0;
+    const chunks = [];
+    req.on('error', reject);
+    req.on('data', (chunk) => {
+      count += chunk.length;
+      if (count > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        reject(new RequestError(413, 'REQUEST_TOO_LARGE'));
+      } else {
+        chunks.push(chunk);
+      }
     });
-  } catch (err) {
-    app.log.error({ err }, 'Routing estimate failed');
-    return reply.code(502).send({ error: 'ROUTING_PROVIDER_UNAVAILABLE' });
-  }
-});
+    req.on('end', () => {
+      if (count > MAX_BODY_BYTES) return;
+      try {
+        const input = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+        resolve(JSON.parse(input));
+      } catch {
+        reject(new RequestError(400, 'INVALID_JSON'));
+      }
+    });
+  });
+}
 
-app.listen({ port: 3000 });
+function json(res, status, data) {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(JSON.stringify(data));
+}
+
+export async function createApp() {
+  const web = await readFile(WEB);
+  return createServer({ headersTimeout: 5_000, requestTimeout: 10_000 }, async (req, res) => {
+    try {
+      if (req.method === 'GET' && req.url === '/') {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        });
+        res.end(web);
+      } else if (req.method === 'POST' && req.url === '/api/calc') {
+        json(res, 200, estimate(await readJson(req)));
+      } else {
+        req.resume();
+        json(res, 404, { error: 'NOT_FOUND' });
+      }
+    } catch (error) {
+      req.resume();
+      const known = error instanceof RequestError;
+      json(res, known ? error.status : 500, { error: known ? error.message : 'INTERNAL_ERROR' });
+    }
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const app = await createApp();
+  app.listen(3000, HOST);
+}
