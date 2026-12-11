@@ -1,26 +1,46 @@
-# CO2 Toll — CI baseline and release blockers (2026-10-25)
+# CO₂ Toll — offline candidate and release blockers
 
-This PR establishes the first automated CI gate. It runs **offline** Node.js syntax checks and
-four security/manifest contract tests on GitHub-hosted Ubuntu, with read-only repository
-permissions. No VPS runner is registered for this repository; a trusted self-hosted runner
-may be introduced only after runner ownership and isolation are established.
+The base security PR removed an unused database pool. This follow-on removes
+runtime dependencies and all outbound routing and database I/O from the
+prototype. The browser and API share a loopback origin, use submitted numeric
+waypoints, and expose only a geometric demo, not a road route or toll quote.
+It does not establish a safe production rollout, a real tariff source or
+country segmentation.
 
-## Confirmed improvements
+## Credential incident procedure (owner/operator only)
 
-- Removed an unused PostgreSQL pool containing an embedded database credential.
-- Switched OSRM calls to HTTPS with a 10-second timeout and response validation.
-- Sanitized external error responses.
-- Explicitly labeled the API output as a **demo estimate**, not a billable quote.
+Treat the historical embedded credential as exposed. Never use it to test
+validity, copy it into evidence, or replay it to any service. Record only the
+repository, affected revision/path, time window, secret reference if independently
+verified, and owners. Removing it from the current tree does not invalidate
+it or undo historical exposure.
 
-## NOT a release approval
+1. Identify the affected database principal, environment, dependent services,
+   and current approved secret-manager entry from inventory, not by using the
+   exposed material. Preserve redacted access/usage evidence and timestamps.
+2. Coordinate with the database and application owners. Under approved change
+   control, use the existing secret manager to generate a replacement or a
+   new least-privilege principal and bind only identified legitimate consumers.
+   If isolation or compromise demands immediate revocation, follow the incident
+   owner's containment procedure rather than assuming a dual-credential window.
+3. Validate consumers with the replacement using documented health checks.
+   Revoke the old credential, existing sessions as warranted, and monitor
+   legitimate use and suspicious access. Do not roll back to the exposed secret;
+   if recovery is needed, use another safe credential. Verify revocation via
+   operator inventory/audit, not by attempting an old login.
+4. Review historical refs, logs, artifacts and copies for exposure without
+   displaying values. Any history rewrite, cleanup, service restart or
+   production rotation needs separate owner approval and coordination.
+5. The prototype needs no secret. If future approved functionality actually
+   needs a database, inject a reference from the existing managed secret
+   store into the authorized runtime. Never store a value in Git, a workflow
+   file, image, browser, or test fixture. Deny startup when configuration or
+   required trust is missing. This candidate does not assume which vault or
+   production service is in use.
 
-The endpoint still ignores the requested route, uses fixed waypoints, and incorrectly labels
-waypoint-to-waypoint legs as country distances. The flat 0.05 EUR/km rate is unverified.
-The frontend expects /api/calc while the backend exposes /calc, and there is no proven
-reverse proxy. The repository lacks dependency lockfiles, integration/E2E coverage,
-authoritative tariff provenance, vehicle/rate classification, and staging evidence.
+## Gate
 
-**Fail closed at the business boundary:** do not use the prototype result for toll payment,
-legal compliance, customer billing, or production decisions. Implement versioned country
-segmentation, authoritative rate sources, truthful API semantics, runtime/E2E tests and
-reproducible dependency installs before any production release. No claim of production readiness.
+Keep activation blocked until the incident owner records containment and
+rotation/revocation, the exact candidate has independent review/CI, and
+authoritative routing/tariff, classification, privacy and staging evidence
+exist. No old credentials were used, tested, rotated or logged here.
